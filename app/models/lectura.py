@@ -11,6 +11,7 @@ class Lectura(BaseModel):
     id_dispositivo: str = Field(min_length=1)
     zona: str = Field(min_length=1)
     tipo: str = Field(min_length=1)
+    id_ciclo: str = Field(min_length=1)
 
     cantidad_equipos: int = Field(gt=0)
     estado: Literal["encendido", "apagado", "falla"]
