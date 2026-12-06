@@ -3,6 +3,7 @@ from collections import Counter
 from fastapi import FastAPI, HTTPException
 from firebase_admin import exceptions
 from pydantic import ValidationError
+from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.firebase import obtener_lecturas
 from app.models.lectura import Lectura
@@ -17,6 +18,17 @@ app = FastAPI(
     version="1.0.0"
 )
 
+origins = [
+    "https://sanchezceci55-collab.github.io"
+]
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=origins,
+    allow_credentials=False,
+    allow_methods=["GET"],
+    allow_headers=["*"],
+)
 
 @app.get("/")
 def root():
