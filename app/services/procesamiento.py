@@ -1,4 +1,3 @@
-
 from collections import defaultdict
 from datetime import timezone
 
@@ -6,7 +5,6 @@ from datetime import timezone
 def obtener_intervalo(timestamp):
     """
     Normaliza timestamp_inicio al inicio del minuto en UTC.
-    Ejemplo: 18:33:25.014876 -> 18:33:00Z
     """
     timestamp_utc = timestamp.astimezone(timezone.utc)
 
@@ -14,6 +12,66 @@ def obtener_intervalo(timestamp):
         second=0,
         microsecond=0
     )
+
+
+def eliminar_duplicados(lecturas):
+    """
+    Identifica lecturas únicas mediante la combinación:
+    (id_ciclo, id_dispositivo).
+
+    Conserva la primera lectura recibida para cada combinación.
+    Las lecturas posteriores con la misma clave se descartan
+    y se contabilizan.
+
+    Un duplicado conflictivo ocurre cuando una lectura repetida
+    tiene valores diferentes respecto al registro conservado.
+    """
+
+    lecturas_unicas = []
+    lecturas_por_clave = {}
+
+    duplicados = 0
+    duplicados_conflictivos = 0
+
+    for lectura in lecturas:
+
+        # La combinación ciclo-dispositivo identifica una lectura
+        # única dentro del ciclo de medición.
+        clave = (
+            lectura.id_ciclo,
+            lectura.id_dispositivo
+        )
+
+        if clave in lecturas_por_clave:
+
+            # No volver a acumular potencia, consumo ni cantidad
+            # de lecturas cuando el mismo dispositivo se repite
+            # dentro del mismo ciclo.
+            duplicados += 1
+
+            original = lecturas_por_clave[clave]
+
+            # Se registra aparte si el duplicado contiene datos
+            # diferentes al primer registro conservado.
+            if (
+                original.model_dump(mode="json")
+                != lectura.model_dump(mode="json")
+            ):
+                duplicados_conflictivos += 1
+
+            continue
+
+        # Se conserva la primera lectura de cada dispositivo
+        # por ciclo. En ciclos diferentes, el dispositivo puede
+        # generar nuevas lecturas válidas.
+        lecturas_por_clave[clave] = lectura
+        lecturas_unicas.append(lectura)
+
+    return {
+        "lecturas": lecturas_unicas,
+        "duplicados": duplicados,
+        "duplicados_conflictivos": duplicados_conflictivos
+    }
 
 
 def crear_acumulador():
@@ -27,13 +85,11 @@ def crear_acumulador():
 
 def agregar_lectura(acumulador, lectura, intervalo):
     """
-    Acumula una lectura sin duplicar las unidades físicas.
+    Acumula una lectura previamente deduplicada.
     """
+
     dispositivo = lectura.id_dispositivo
 
-    # Guardar una sola cantidad por dispositivo.
-    # Se utiliza el máximo observado para evitar sumar
-    # repetidamente el mismo grupo en diferentes ciclos.
     acumulador["equipos"][dispositivo] = max(
         acumulador["equipos"].get(dispositivo, 0),
         lectura.cantidad_equipos
@@ -51,6 +107,7 @@ def finalizar_resumen(acumulador):
     """
     Calcula los indicadores finales de una agrupación.
     """
+
     potencias = list(
         acumulador["potencia_por_intervalo"].values()
     )
@@ -83,14 +140,35 @@ def procesar_lecturas(lecturas):
     """
     Procesa lecturas previamente validadas.
 
+    Primero elimina duplicados mediante id_ciclo
+    e id_dispositivo.
+
     Genera:
     - Resumen por zona.
     - Resumen por tipo de equipo.
     - Resumen por intervalo temporal.
+    - Estadísticas de duplicados.
     """
+
+    lecturas = list(lecturas)
+
+    total_recibidas = len(lecturas)
+
+    resultado_deduplicacion = eliminar_duplicados(
+        lecturas
+    )
+
+    lecturas_unicas = resultado_deduplicacion["lecturas"]
+
+    total_duplicados = resultado_deduplicacion["duplicados"]
+
+    total_duplicados_conflictivos = (
+        resultado_deduplicacion["duplicados_conflictivos"]
+    )
 
     zonas = defaultdict(crear_acumulador)
     tipos = defaultdict(crear_acumulador)
+
     intervalos = defaultdict(
         lambda: {
             "potencia_total_w": 0.0,
@@ -107,7 +185,10 @@ def procesar_lecturas(lecturas):
         }
     )
 
-    for lectura in lecturas:
+    # A partir de este punto se procesan únicamente lecturas
+    # deduplicadas. Así se evita acumular dos veces potencia,
+    # consumo energético y cantidad de lecturas por ciclo.
+    for lectura in lecturas_unicas:
 
         intervalo = obtener_intervalo(
             lectura.timestamp_inicio
@@ -139,6 +220,7 @@ def procesar_lecturas(lecturas):
         )
 
         datos_intervalo["cantidad_lecturas"] += 1
+
         datos_intervalo["dispositivos"].add(
             lectura.id_dispositivo
         )
@@ -201,7 +283,12 @@ def procesar_lecturas(lecturas):
         }
 
     return {
-        "total_lecturas_procesadas": len(lecturas),
+        "total_lecturas_recibidas": total_recibidas,
+        "total_lecturas_procesadas": len(lecturas_unicas),
+        "total_duplicados_descartados": total_duplicados,
+        "total_duplicados_conflictivos": (
+            total_duplicados_conflictivos
+        ),
         "total_intervalos": len(resumen_intervalos),
         "resumen_zonas": resumen_zonas,
         "resumen_tipos": resumen_tipos,

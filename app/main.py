@@ -1,13 +1,15 @@
-
-from app.models.lectura import Lectura
-from pydantic import ValidationError
-from app.services.validacion import validar_reglas_negocio
-from app.services.procesamiento import procesar_lecturas
 from collections import Counter
+
 from fastapi import FastAPI, HTTPException
 from firebase_admin import exceptions
+from pydantic import ValidationError
 
 from app.core.firebase import obtener_lecturas
+from app.models.lectura import Lectura
+from app.services.integridad import analizar_integridad
+from app.services.procesamiento import procesar_lecturas
+from app.services.validacion import validar_reglas_negocio
+
 
 app = FastAPI(
     title="Nube Verde API",
@@ -33,13 +35,33 @@ def health():
 @app.get("/lecturas")
 def consultar_lecturas():
     try:
-        lecturas = obtener_lecturas()
+        registros = obtener_lecturas()
 
-        if not lecturas:
+        # Validar si Firebase no contiene registros
+        if not registros:
             return {
                 "total": 0,
-                "lecturas": {}
+                "lecturas": []
             }
+
+        # Convertir los registros de Firebase en una lista
+        lecturas = []
+
+        for clave, datos in registros.items():
+
+            if isinstance(datos, dict):
+                lectura = {
+                    **datos,
+                    "id_firebase": clave
+                }
+            else:
+                # Conservar registros que no tengan estructura de diccionario
+                lectura = {
+                    "id_firebase": clave,
+                    "valor_original": datos
+                }
+
+            lecturas.append(lectura)
 
         return {
             "total": len(lecturas),
@@ -51,7 +73,6 @@ def consultar_lecturas():
             status_code=503,
             detail="No fue posible consultar Firebase"
         ) from error
-
 
 
 @app.get("/lecturas/validar")
@@ -241,3 +262,47 @@ def procesar_datos():
             detail="Error durante el procesamiento energético"
         ) from error
 
+@app.get("/lecturas/integridad")
+def consultar_integridad():
+    try:
+        registros = obtener_lecturas()
+
+        if not registros:
+            return {
+                "registros_recuperados": 0,
+                "registros_validos": 0,
+                "registros_invalidos": 0,
+                "integridad": analizar_integridad([])
+            }
+
+        lecturas_validas = []
+        registros_invalidos = 0
+
+        for clave, datos in registros.items():
+            try:
+                lectura = Lectura.model_validate(datos)
+                lecturas_validas.append(lectura)
+
+            except ValidationError:
+                registros_invalidos += 1
+
+        resultado = analizar_integridad(lecturas_validas)
+
+        return {
+            "registros_recuperados": len(registros),
+            "registros_validos": len(lecturas_validas),
+            "registros_invalidos": registros_invalidos,
+            "integridad": resultado
+        }
+
+    except exceptions.FirebaseError as error:
+        raise HTTPException(
+            status_code=503,
+            detail="No fue posible consultar Firebase"
+        ) from error
+
+    except Exception as error:
+        raise HTTPException(
+            status_code=500,
+            detail="Error durante el análisis de integridad"
+        ) from error
