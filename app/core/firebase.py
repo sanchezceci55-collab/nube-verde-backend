@@ -6,44 +6,66 @@ import firebase_admin
 from firebase_admin import credentials, db
 from dotenv import load_dotenv
 
-# Cargar variables de entorno desde la raíz del proyecto
+
+# Ruta raíz del proyecto
 BASE_DIR = Path(__file__).resolve().parents[2]
-load_dotenv(BASE_DIR / ".env")
 
-DATABASE_URL = os.getenv("FIREBASE_DATABASE_URL")
-CREDENTIALS_PATH = os.getenv("FIREBASE_CREDENTIALS")
 
-if not DATABASE_URL:
-    raise ValueError("No se configuró FIREBASE_DATABASE_URL")
+def obtener_configuracion():
+    """Carga y valida la configuración de Firebase."""
 
-if not CREDENTIALS_PATH:
-    raise ValueError("No se configuró FIREBASE_CREDENTIALS")
+    load_dotenv(BASE_DIR / ".env")
 
-# Resolver la ruta de las credenciales
-credentials_file = (BASE_DIR / CREDENTIALS_PATH).resolve()
+    database_url = os.getenv("FIREBASE_DATABASE_URL")
+    credentials_path = os.getenv("FIREBASE_CREDENTIALS")
 
-if not credentials_file.exists():
-    raise FileNotFoundError(
-        f"No se encontró el archivo de credenciales: {credentials_file}"
-    )
+    if not database_url:
+        raise ValueError("No se configuró FIREBASE_DATABASE_URL")
 
-# Inicializar Firebase una sola vez
-if not firebase_admin._apps:
-    firebase_credential = credentials.Certificate(str(credentials_file))
+    if not credentials_path:
+        raise ValueError("No se configuró FIREBASE_CREDENTIALS")
 
-    firebase_admin.initialize_app(
-        firebase_credential,
-        {
-            "databaseURL": DATABASE_URL
-        }
-    )
+    credentials_file = (BASE_DIR / credentials_path).resolve()
 
-# Referencia al nodo principal de lecturas
-lecturas_ref = db.reference("lecturas")
+    if not credentials_file.exists():
+        raise FileNotFoundError(
+            f"No se encontró el archivo de credenciales: {credentials_file}"
+        )
+
+    return database_url, credentials_file
+
+
+def obtener_app_firebase():
+    """Obtiene la aplicación existente o inicializa Firebase."""
+
+    try:
+        return firebase_admin.get_app()
+
+    except ValueError:
+        database_url, credentials_file = obtener_configuracion()
+
+        firebase_credential = credentials.Certificate(
+            str(credentials_file)
+        )
+
+        return firebase_admin.initialize_app(
+            firebase_credential,
+            {
+                "databaseURL": database_url
+            }
+        )
 
 
 def obtener_lecturas():
     """
     Recupera los registros almacenados en Firebase Realtime Database.
     """
+
+    app = obtener_app_firebase()
+
+    lecturas_ref = db.reference(
+        "lecturas",
+        app=app
+    )
+
     return lecturas_ref.get()
